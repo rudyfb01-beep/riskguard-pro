@@ -7,7 +7,7 @@
 # 1. DEPENDENCIAS: se instalan con bun usando el bun.lock del repositorio
 #    (npm falla con este árbol de dependencias y no hay package-lock.json)
 # ------------------------------------------------------------------------------
-FROM node:22-alpine AS deps
+FROM node:22-alpine3.22 AS deps
 WORKDIR /app
 RUN npm install -g bun@1
 COPY package.json bun.lock ./
@@ -16,7 +16,7 @@ RUN bun install --frozen-lockfile
 # ------------------------------------------------------------------------------
 # 2. BUILD: compila los bundles de navegador y servidor en dist/app
 # ------------------------------------------------------------------------------
-FROM node:22-alpine AS build
+FROM node:22-alpine3.22 AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -28,7 +28,7 @@ RUN npx ng build --configuration production \
 # 3. RUNTIME: el bundle SSR ya incluye sus dependencias (express, pg, etc.),
 #    así que la imagen final no necesita node_modules.
 # ------------------------------------------------------------------------------
-FROM node:22-alpine AS runtime
+FROM node:22-alpine3.22 AS runtime
 WORKDIR /app
 ARG APP_VERSION=""
 ENV NODE_ENV=production \
@@ -37,6 +37,7 @@ ENV NODE_ENV=production \
     APP_VERSION=${APP_VERSION}
 
 # pg_dump / pg_restore para los respaldos programados de PostgreSQL.
+# Alpine fijo en 3.22: las versiones nuevas ya no traen postgresql16-client (pg_dump de la base 16).
 RUN apk add --no-cache postgresql16-client \
  && mkdir -p /app/backups && chown node:node /app/backups
 

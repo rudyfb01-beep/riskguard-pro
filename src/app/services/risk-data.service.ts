@@ -30,6 +30,7 @@ import { computeBlockHash } from '../utils/crypto-ledger';
 import { ImportRow } from '../utils/risk-import';
 import { DEFAULT_ORGANIZATIONAL_ROLES, DEFAULT_REGULATORY_MILESTONES, formatMinutes } from '../data/base-seed';
 import { lossReferenceDay, toUf, ufForLoss, ufStampFor } from '../utils/uf';
+import { nextCode } from '../utils/next-code';
 
 export { DEFAULT_ORGANIZATIONAL_ROLES, DEFAULT_REGULATORY_MILESTONES, formatMinutes };
 
@@ -1400,7 +1401,7 @@ export class RiskDataService {
   // Add a new risk (bounded to 4×4 scale)
   async addRisk(riskData: Partial<Risk>): Promise<Risk> {
     this.ensure(['canEditRisks', 'canConvertFlaws'], 'crear riesgos');
-    const code = `RGO-${100 + this.risks().length + 1}`;
+    const code = nextCode('RGO-', this.risks().map(r => r.code), 100);
     const inherentL = Math.max(1, Math.min(4, riskData.inherentLikelihood || 2));
     const inherentI = Math.max(1, Math.min(4, riskData.inherentImpact || 2));
     const inherentScore = inherentL * inherentI;
@@ -1607,7 +1608,7 @@ export class RiskDataService {
   // Add a new control with test evidence
   async addControl(controlData: Partial<Control>): Promise<Control> {
     this.ensure(['canEditRisks', 'canEvaluateControls'], 'crear controles');
-    const code = `CTR-${200 + this.controls().length + 1}`;
+    const code = nextCode('CTR-', this.controls().map(c => c.code), 200);
     const design = controlData.designEffectiveness ?? 85;
     const operating = controlData.operatingEffectiveness ?? 80;
     const totalEffectiveness = Math.round((design * 0.4) + (operating * 0.6));
@@ -2128,7 +2129,7 @@ export class RiskDataService {
   // Trigger an anomaly alert (for testing or automation)
   async triggerAlert(alertData: Partial<AnomalyAlert>): Promise<AnomalyAlert> {
     this.ensure(['canConfigureKRIs', 'canAcknowledgeAlerts', 'canReportFlaws'], 'generar alertas');
-    const code = `ALT-${400 + this.alerts().length + 1}`;
+    const code = nextCode('ALT-', this.alerts().map(a => a.code), 400);
     const newAlert: AnomalyAlert = {
       id: `alt-${Date.now()}`,
       code,
