@@ -748,6 +748,18 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
 
+-- Contraseñas (AUTH_PASSWORD=true). Solo el hash scrypt; must_change obliga a cambiar una temporal.
+CREATE TABLE IF NOT EXISTS auth_passwords (
+    user_id VARCHAR(64) PRIMARY KEY REFERENCES user_profiles(id) ON DELETE CASCADE,
+    password_hash VARCHAR(300) NOT NULL,
+    must_change BOOLEAN NOT NULL DEFAULT FALSE,
+    temp_expires_at TIMESTAMPTZ,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by VARCHAR(200)
+);
+
 -- ==============================================================================
 -- 21. SEGURIDAD DE LA INFORMACIÓN Y CIBERSEGURIDAD
 -- ==============================================================================
@@ -852,6 +864,18 @@ CREATE TABLE IF NOT EXISTS org_areas (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_org_areas_name ON org_areas (lower(name));
+
+-- Líneas de negocio: procesos, incidentes y BIA guardan el nombre; al renombrar una línea el
+-- servidor actualiza esas referencias en la misma transacción.
+CREATE TABLE IF NOT EXISTS business_lines (
+    id VARCHAR(64) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    description TEXT,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_business_lines_name ON business_lines (lower(name));
 
 -- Riesgos, controles, incidentes, KRIs, alertas y hallazgos guardan el nombre del proceso;
 -- al renombrar un proceso el servidor actualiza esas referencias en la misma transacción.

@@ -10,6 +10,9 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
   selector: 'app-roles-management-modal',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, ReactiveFormsModule, MatIconModule],
+  styles: [`
+    input.ng-invalid.ng-touched, select.ng-invalid.ng-touched, textarea.ng-invalid.ng-touched { border-color: #f43f5e; background-color: #fff1f2; }
+  `],
   template: `
     <div class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
@@ -486,6 +489,9 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
                     </div>
                   </div>
 
+                  @if (userFormError()) {
+                    <p class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 flex items-start gap-1" role="alert"><mat-icon class="text-sm shrink-0">error</mat-icon>{{ userFormError() }}</p>
+                  }
                   <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
                     <button
                       type="button"
@@ -496,7 +502,6 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
                     </button>
                     <button
                       type="submit" [class.perm-hidden]="!canManage()"
-                      [disabled]="userForm.invalid"
                       class="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm disabled:opacity-50"
                     >
                       Dar de Alta Colaborador
@@ -527,6 +532,25 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
                             <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200" title="Ingresa con su cuenta de Google">Google vinculado</span>
                             @if (canManage()) {
                               <button type="button" (click)="unlinkGoogle(usr)" class="text-[10px] text-sky-700 hover:underline cursor-pointer" title="La próxima vez que ingrese con Google se vinculará la cuenta que use">Desvincular</button>
+                            }
+                          }
+                          @if (pwEnabled() && canManage()) {
+                            @let st = pwStatus()[usr.id];
+                            @if (!st) {
+                              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-50 text-slate-500 border border-slate-200" title="Aún no puede ingresar: asígnele una contraseña temporal">Sin contraseña</span>
+                            } @else if (st.locked) {
+                              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200" title="Bloqueada 15 minutos por intentos fallidos">Bloqueada</span>
+                            } @else if (st.mustChange) {
+                              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200" [title]="'Temporal pendiente de cambio · vence ' + (st.tempExpiresAt | date:'dd/MM HH:mm')">{{ isExpired(st.tempExpiresAt) ? 'Temporal vencida' : 'Temporal pendiente' }}</span>
+                            } @else {
+                              <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200" title="Ingresa con su propia contraseña">Contraseña activa</span>
+                            }
+                            @if (usr.id !== riskService.currentProfile().id && usr.active !== false) {
+                              <button type="button" (click)="assignTempPassword(usr)" [disabled]="pwBusy() === usr.id"
+                                class="text-[10px] text-indigo-700 hover:underline cursor-pointer disabled:opacity-50"
+                                [title]="st ? 'Genera una contraseña temporal nueva y cierra sus sesiones' : 'Genera la contraseña para su primer ingreso'">
+                                {{ st ? 'Restablecer contraseña' : 'Asignar contraseña temporal' }}
+                              </button>
                             }
                           }
                         </div>
@@ -811,17 +835,19 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
                 </div>
               </div>
 
+              @if (roleFormError()) {
+                <p class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 flex items-start gap-1" role="alert"><mat-icon class="text-sm shrink-0">error</mat-icon>{{ roleFormError() }}</p>
+              }
               <div class="flex items-center justify-end gap-2 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  (click)="activeTab.set('roles')"
+                  (click)="activeTab.set('roles'); roleFormError.set(null)"
                   class="px-4 py-2 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded-lg"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit" [class.perm-hidden]="!canManage()"
-                  [disabled]="roleForm.invalid"
                   class="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm disabled:opacity-50"
                 >
                   Crear Puesto & Registrar en Estructura
@@ -850,6 +876,25 @@ import { OrganizationalRole, UserPermissions, UserProfile } from '../models/risk
 
       </div>
     </div>
+
+    @if (tempShown(); as t) {
+      <div class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70" role="dialog" aria-modal="true" aria-labelledby="tmp-title">
+        <div class="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+          <h3 id="tmp-title" class="text-sm font-bold text-slate-900 flex items-center gap-2"><mat-icon class="text-indigo-600">key</mat-icon>Contraseña temporal</h3>
+          <p class="text-xs text-slate-600">Para <strong class="text-slate-900">{{ t.name }}</strong> ({{ t.email }}). Ingresa con su correo y esta contraseña; el sistema le pedirá crear una propia.</p>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 text-center text-lg font-mono tracking-wider bg-slate-100 border border-slate-200 rounded-lg py-2.5 select-all" data-testid="temp-password">{{ t.password }}</code>
+            <button type="button" (click)="copyTemp(t.password)" class="p-2 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer" title="Copiar" aria-label="Copiar contraseña"><mat-icon class="text-base">{{ copied() ? 'check' : 'content_copy' }}</mat-icon></button>
+          </div>
+          <ul class="text-[11px] text-slate-600 space-y-1 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+            <li>• Vence el {{ t.expiresAt | date:'dd/MM/yyyy HH:mm' }} (24 horas).</li>
+            <li>• Se muestra <strong>solo esta vez</strong>: entrégala en persona o por un canal distinto del correo.</li>
+            <li>• Se cerraron las sesiones abiertas de esta persona.</li>
+          </ul>
+          <button type="button" (click)="tempShown.set(null)" class="w-full py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-700 rounded-lg cursor-pointer">Ya la entregué</button>
+        </div>
+      </div>
+    }
   `
 })
 export class RolesManagementModal {
@@ -862,6 +907,15 @@ export class RolesManagementModal {
   readonly showAddUserForm = signal<boolean>(false);
   readonly userToDeleteId = signal<string | null>(null);
   readonly actionToast = signal<string | null>(null);
+
+  readonly roleFormError = signal<string | null>(null);
+  readonly userFormError = signal<string | null>(null);
+
+  /** Mensaje con los campos que faltan, para no dejar el botón deshabilitado sin explicación. */
+  private missingFields(controls: Record<string, { invalid: boolean }>, labels: Record<string, string>): string {
+    const faltan = Object.entries(labels).filter(([k]) => controls[k]?.invalid).map(([, l]) => l);
+    return faltan.length ? `Para guardar falta completar: ${faltan.join(', ')}.` : 'Revisa los datos del formulario.';
+  }
 
   readonly roleForm = this.fb.group({
     title: ['', [Validators.required, Validators.minLength(3)]],
@@ -895,6 +949,7 @@ export class RolesManagementModal {
   });
 
   constructor() {
+    void this.loadPasswords();
     const roles = this.riskService.organizationalRoles();
     if (roles.length > 0) {
       this.userForm.patchValue({ roleId: roles[0].id });
@@ -923,6 +978,55 @@ export class RolesManagementModal {
       { key: 'surveys', label: 'Autoevaluaciones', granted: !!p.canManageSurveys },
       { key: 'documents', label: 'Documentos', granted: !!p.canManageDocuments }
     ];
+  }
+
+  // --- Contraseñas (AUTH_PASSWORD=true) ---
+  readonly pwEnabled = signal(false);
+  readonly pwStatus = signal<Record<string, { mustChange: boolean; tempExpiresAt: string | null; locked: boolean }>>({});
+  readonly pwBusy = signal<string | null>(null);
+  readonly tempShown = signal<{ name: string; email: string; password: string; expiresAt: string } | null>(null);
+  readonly copied = signal(false);
+
+  async loadPasswords() {
+    if (!this.canManage()) return;
+    try {
+      const resp = await apiFetch('/api/admin/passwords');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      this.pwEnabled.set(!!data.enabled);
+      this.pwStatus.set(data.users ?? {});
+    } catch { /* sin servidor: no se muestra */ }
+  }
+
+  isExpired(iso: string | null): boolean {
+    return !!iso && new Date(iso).getTime() < Date.now();
+  }
+
+  async assignTempPassword(usr: UserProfile) {
+    if (!this.canManage()) return;
+    const had = !!this.pwStatus()[usr.id];
+    if (had && !confirm(`¿Restablecer la contraseña de ${usr.name}? Su contraseña actual dejará de servir y se cerrarán sus sesiones.`)) return;
+    this.pwBusy.set(usr.id);
+    try {
+      const resp = await apiFetch(`/api/admin/users/${encodeURIComponent(usr.id)}/password`, { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 404) throw new Error('La persona aún no se guarda en el servidor; espera unos segundos e inténtalo de nuevo.');
+      if (!resp.ok) throw new Error(data?.error || `Error ${resp.status}`);
+      this.copied.set(false);
+      this.tempShown.set({ name: data.name, email: data.email, password: data.password, expiresAt: data.expiresAt });
+      await this.loadPasswords();
+    } catch (e) {
+      this.riskService.permissionNotice.set({ message: (e as Error).message, at: Date.now() });
+    } finally {
+      this.pwBusy.set(null);
+    }
+  }
+
+  async copyTemp(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.copied.set(true);
+    } catch { /* el texto queda seleccionable */ }
   }
 
   /** Desvincula la cuenta de Google (cambio de cuenta o correo reasignado). */
@@ -970,7 +1074,14 @@ export class RolesManagementModal {
 
   onCreateRole() {
     if (!this.riskService.requirePermission(['canManageRoles'], 'administrar puestos y permisos')) return;
-    if (this.roleForm.invalid) return;
+    if (this.roleForm.invalid) {
+      this.roleForm.markAllAsTouched();
+      this.roleFormError.set(this.missingFields(this.roleForm.controls, {
+        title: 'el título del puesto (mínimo 3 caracteres)', department: 'el departamento o área', description: 'la descripción de responsabilidades',
+      }));
+      return;
+    }
+    this.roleFormError.set(null);
     const v = this.roleForm.value;
 
     this.riskService.addOrganizationalRole({
@@ -1030,7 +1141,14 @@ export class RolesManagementModal {
 
   onCreateUser() {
     if (!this.riskService.requirePermission(['canManageRoles'], 'administrar puestos y permisos')) return;
-    if (this.userForm.invalid) return;
+    if (this.userForm.invalid) {
+      this.userForm.markAllAsTouched();
+      this.userFormError.set(this.missingFields(this.userForm.controls, {
+        name: 'el nombre (mínimo 3 caracteres)', email: 'un correo válido', roleId: 'el puesto (cree uno primero en "Definir Nuevo Puesto")',
+      }));
+      return;
+    }
+    this.userFormError.set(null);
     const v = this.userForm.value;
     const selectedRole = this.riskService.organizationalRoles().find(r => r.id === v.roleId);
 

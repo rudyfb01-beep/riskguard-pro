@@ -72,4 +72,28 @@ describe('Navegador', () => {
       await ctx.close();
     }
   });
+
+  test('controles: "Guardar cambios" guarda los datos del control y sobreviven a recargar', async () => {
+    const { ctx, page, problems } = await login('elena.vasconcelos');
+    try {
+      await page.goto(`${srv.base}/?tab=controles`);
+      await page.getByRole('button', { name: /Editar, probar y adjuntar/ }).first().click();
+      const nuevo = `Control editado ${Date.now()}`;
+      await page.fill('#ctrl-name', nuevo);
+      await page.getByTestId('control-save').click();
+      await page.getByText(nuevo).first().waitFor();
+      await page.waitForTimeout(1500); // guardado en el servidor
+      await page.goto(`${srv.base}/?tab=controles`);
+      await page.getByText(nuevo).first().waitFor({ timeout: 15_000 });
+
+      // Sin nombre: explica qué falta en vez de no hacer nada.
+      await page.getByRole('button', { name: /Editar, probar y adjuntar/ }).first().click();
+      await page.fill('#ctrl-name', '');
+      await page.getByTestId('control-save').click();
+      await page.getByText(/falta completar: el nombre del control/).waitFor();
+      assert.deepEqual(problems, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

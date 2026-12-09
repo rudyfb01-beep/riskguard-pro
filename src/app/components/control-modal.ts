@@ -26,7 +26,7 @@ import { LinkedPlans } from './linked-plans';
             </div>
             <div>
               <h2 class="text-base font-bold text-slate-900">
-                {{ existingControl() ? 'Evaluación y Registro de Prueba de Control' : 'Registrar Nuevo Control Operacional' }}
+                {{ existingControl() ? 'Editar control ' + existingControl()!.code + ' · Prueba y evidencias' : 'Registrar Nuevo Control Operacional' }}
               </h2>
               <p class="text-xs text-slate-500">
                 Deje constancia de la prueba de eficacia y adjunte las evidencias documentales correspondientes
@@ -295,12 +295,19 @@ import { LinkedPlans } from './linked-plans';
         </form>
 
         <!-- Footer -->
-        <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-          <div class="text-[11px] text-slate-500 hidden sm:block">
-            Evidencia registrada con sello criptográfico en la bitácora inalterable.
+        @if (formError()) {
+          <p class="mx-6 mt-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 flex items-start gap-1" role="alert"><mat-icon class="text-sm shrink-0">error</mat-icon>{{ formError() }}</p>
+        }
+        <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div class="text-[11px] text-slate-500 hidden sm:block max-w-[220px]">
+            @if (existingControl()) {
+              <strong>Guardar cambios</strong> actualiza los datos del control; <strong>Certificar</strong> además registra una prueba nueva.
+            } @else {
+              Evidencia registrada con sello criptográfico en la bitácora inalterable.
+            }
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               (click)="closeModal.emit()"
@@ -309,11 +316,24 @@ import { LinkedPlans } from './linked-plans';
               Cancelar
             </button>
 
+            @if (existingControl()) {
+              <button
+                type="button"
+                (click)="saveChanges()"
+                [class.perm-hidden]="!canEditData()"
+                [disabled]="busy()"
+                data-testid="control-save"
+                class="px-4 py-2 text-xs font-semibold text-indigo-700 bg-white border border-indigo-300 hover:bg-indigo-50 rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <mat-icon class="text-sm">save</mat-icon>
+                <span>Guardar cambios</span>
+              </button>
+            }
             <button
               type="button"
               (click)="onSubmit()"
               [class.perm-hidden]="!canSave()"
-              [disabled]="form.invalid"
+              [disabled]="busy()"
               class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
             >
               <mat-icon class="text-sm">verified</mat-icon>
@@ -399,6 +419,53 @@ export class ControlModal implements OnInit {
     this.sessionFiles.update(l => [...l, f]);
   }
 
+  readonly formError = signal<string | null>(null);
+  readonly busy = signal(false);
+
+  canEditData(): boolean {
+    return this.riskService.canAny('canEditRisks', 'canEvaluateControls');
+  }
+
+  private dataPatch() {
+    const v = this.form.value;
+    return {
+      name: (v.name ?? '').trim(),
+      description: v.description ?? '',
+      process: v.process ?? '',
+      owner: v.owner ?? '',
+      type: (v.type as ControlType) ?? undefined,
+      automation: (v.automation as ControlAutomation) ?? undefined,
+      frequency: (v.frequency as ControlFrequency) ?? undefined,
+    };
+  }
+
+  private invalidMessage(fields: ('name' | 'evidence')[]): string | null {
+    const labels = { name: 'el nombre del control (mínimo 4 caracteres)', evidence: 'la descripción de la evidencia de la prueba' };
+    const missing = fields.filter(f => this.form.get(f)?.invalid);
+    if (!missing.length) return null;
+    for (const f of missing) this.form.get(f)?.markAsTouched();
+    return `Para guardar falta completar: ${missing.map(f => labels[f]).join(', ')}.`;
+  }
+
+  /** Guarda los datos del control sin registrar una prueba nueva. */
+  async saveChanges() {
+    const existing = this.existingControl();
+    if (!existing) return;
+    const err = this.invalidMessage(['name']);
+    this.formError.set(err);
+    if (err) return;
+    if (!this.riskService.requirePermission(['canEditRisks', 'canEvaluateControls'], 'modificar controles')) return;
+    this.busy.set(true);
+    try {
+      await this.riskService.updateControl(existing.id, this.dataPatch());
+      this.closeModal.emit();
+    } catch (e) {
+      this.formError.set((e as Error).message);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   canSave(): boolean {
     return this.riskService.canAny(...this.savePerms());
   }
@@ -408,7 +475,9 @@ export class ControlModal implements OnInit {
   }
 
   async onSubmit() {
-    if (this.form.invalid) return;
+    const err = this.invalidMessage(['name', 'evidence']);
+    this.formError.set(err);
+    if (err) return;
     if (!this.riskService.requirePermission(this.savePerms(), this.existingControl() ? 'evaluar controles' : 'crear controles')) return;
 
     const val = this.form.value;
@@ -428,6 +497,8 @@ export class ControlModal implements OnInit {
     };
 
     if (existing) {
+      // Los cambios de nombre, proceso, responsable, etc. también se guardan al certificar.
+      if (this.canEditData()) await this.riskService.updateControl(existing.id, this.dataPatch());
       await this.riskService.evaluateControl(
         existing.id,
         Number(val.designEffectiveness) || 85,

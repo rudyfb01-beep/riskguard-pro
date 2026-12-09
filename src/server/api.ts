@@ -28,8 +28,9 @@ import { SurveyResponse } from '../app/models/survey.model';
 import { checkResponseChange } from '../app/utils/surveys';
 import {
   AuthError, clearSessionCookie, clientIp, currentUser, destroySession, getSessionUser, hasAny, readSessionCookie,
-  requestLoginCode, requireAuth, requireCsrfHeader, setSessionCookie, verifyLoginCode, createSession,
+  requestLoginCode, requireAuth, requireCsrfHeader, setSessionCookie, verifyLoginCode, createSession, sha256,
 } from './auth';
+import { changeOwnPassword, changeWithTicket, loginWithPassword, passwordEnabled, passwordStatus, setTemporaryPassword } from './passwords';
 import {
   authorizationUrl, decodeFlow, encodeFlow, exchangeCode, FLOW_COOKIE, googleConfig, newFlow, userForGoogle, verifyIdToken,
 } from './google-sso';
@@ -52,6 +53,7 @@ export function getDbReady(force = false) {
 /** Permisos que autorizan guardar o eliminar cada entidad (basta uno). */
 const WRITE_PERMISSIONS: Record<EntityName, (keyof UserPermissions)[]> = {
   areas: ['canManageCatalogs'],
+  'business-lines': ['canManageCatalogs'],
   processes: ['canManageCatalogs'],
   roles: ['canManageRoles'],
   users: ['canManageRoles'],
@@ -108,20 +110,27 @@ const SETTING_PERMISSIONS: Record<SettingKey, (keyof UserPermissions)[]> = {
 
 /** Mensajes comprensibles para errores frecuentes de PostgreSQL y SQLite. */
 function friendlyDbError(err: unknown): string {
-  const e = err as { code?: string; errcode?: number; message?: string; constraint?: string };
+  const e = err as { code?: string; errcode?: number; message?: string; constraint?: string; detail?: string };
   if (e.code === 'ERR_SQLITE_ERROR') {
     // "UNIQUE constraint failed: index 'ux_x'" / "CHECK constraint failed: ((col >= 1) ...)" → nombre o columna.
     const raw = (e.message ?? '').replace(/^.*constraint failed:\s*/i, '');
     const detail = raw.match(/index '([^']+)'/)?.[1] ?? (e.errcode === 275 ? raw.match(/[a-z_]{3,}/)?.[0] : raw) ?? raw;
     switch (e.errcode) {
-      case 1555: case 2067: return `Ya existe un registro con ese valor único (${detail || 'código o correo'}).`;
+      case 1555: case 2067:
+        if (/\.code$/.test(detail)) return 'Ya existe otro registro con el mismo código. Recargue la página (F5) y vuelva a crearlo: recibirá un código nuevo.';
+        return `Ya existe un registro con ese valor único (${detail || 'código o correo'}).`;
       case 787: return 'El registro hace referencia a otro que no existe o fue eliminado.';
       case 275: return `Valor no permitido (${detail || 'regla de validación'}).`;
       default: return e.message ?? 'Error desconocido';
     }
   }
   switch (e.code) {
-    case '23505': return `Ya existe un registro con ese valor único (${e.constraint ?? 'código o correo'}).`;
+    case '23505': {
+      // detail: 'Key (code)=(CTR-210) already exists.'
+      const m = /\((\w+)\)=\((.*)\)/.exec(e.detail ?? '');
+      if (m?.[1] === 'code') return `Ya existe otro registro con el código ${m[2]}. Recargue la página (F5) y vuelva a crearlo: recibirá un código nuevo.`;
+      return `Ya existe un registro con ese valor único (${e.constraint ?? 'código o correo'}).`;
+    }
     case '23503': return 'El registro hace referencia a otro que no existe o fue eliminado.';
     case '23514': return `Valor no permitido (${e.constraint ?? 'regla de validación'}).`;
     default: return e.message ?? 'Error desconocido';
@@ -197,7 +206,52 @@ dataApi.post('/auth/verify', async (req, res) => {
 /** Formas de ingreso disponibles (pública: la usa la pantalla de acceso). */
 dataApi.get('/auth/config', (_req, res) => {
   const cfg = googleConfig();
-  res.json({ google: cfg.enabled && !!getPool(), emailCode: cfg.emailCode, domains: cfg.domains });
+  res.json({ google: cfg.enabled && !!getPool(), emailCode: cfg.emailCode, domains: cfg.domains, password: passwordEnabled() && !!getPool() });
+});
+
+/** Ingreso con correo y contraseña. Con contraseña temporal responde { mustChange, ticket } en vez de abrir sesión. */
+dataApi.post('/auth/password-login', async (req, res) => {
+  if (!getPool()) { res.status(503).json({ error: 'Base de datos no configurada.' }); return; }
+  try {
+    await getDbReady();
+    const r = await loginWithPassword(req.body?.email, req.body?.password, clientIp(req), req.get('user-agent') ?? '');
+    if (r.kind === 'change') {
+      res.json({ mustChange: true, ticket: r.ticket, email: r.email, name: r.name });
+      return;
+    }
+    setSessionCookie(req, res, r.token, r.maxAgeSeconds);
+    res.json({ user: r.user });
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+});
+
+/** Cambio obligatorio de la contraseña temporal (con el ticket del ingreso); abre la sesión. */
+dataApi.post('/auth/password-change', async (req, res) => {
+  if (!getPool()) { res.status(503).json({ error: 'Base de datos no configurada.' }); return; }
+  try {
+    await getDbReady();
+    const { token, user, maxAgeSeconds } = await changeWithTicket(req.body?.ticket, req.body?.newPassword, clientIp(req), req.get('user-agent') ?? '');
+    setSessionCookie(req, res, token, maxAgeSeconds);
+    res.json({ user });
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+});
+
+/** Cambio voluntario de la propia contraseña (requiere sesión y la contraseña actual). */
+dataApi.post('/auth/password', async (req, res) => {
+  if (!getPool()) { res.status(503).json({ error: 'Base de datos no configurada.' }); return; }
+  try {
+    await getDbReady();
+    const token = readSessionCookie(req);
+    const user = await getSessionUser(token);
+    if (!user || !token) { res.status(401).json({ error: 'Sesión no iniciada o vencida.' }); return; }
+    await changeOwnPassword(user, req.body?.currentPassword, req.body?.newPassword, sha256(token), clientIp(req));
+    res.json({ ok: true });
+  } catch (err) {
+    sendAuthError(res, err);
+  }
 });
 
 const flowCookieOptions = (req: express.Request) => ({
@@ -399,7 +453,7 @@ function baseVersion(req: express.Request): number | null {
 
 /** Colección de /api/data donde está cada entidad (para devolver la versión guardada). */
 const DATA_KEY: Record<EntityName, keyof BootstrapData> = {
-  areas: 'areas', processes: 'processes', roles: 'roles', users: 'users', controls: 'controls', risks: 'risks', providers: 'providers',
+  areas: 'areas', 'business-lines': 'businessLines', processes: 'processes', roles: 'roles', users: 'users', controls: 'controls', risks: 'risks', providers: 'providers',
   'regulatory-milestones': 'regulatoryMilestones', flaws: 'flaws', alerts: 'alerts', audits: 'audits', kris: 'kris', bia: 'bia', plans: 'plans',
   'continuity-tests': 'continuityTests', 'info-assets': 'infoAssets', vulnerabilities: 'vulnerabilities', 'security-assessment': 'securityAssessment',
   norms: 'norms', compliance: 'compliance', 'security-tests': 'securityTests', 'action-plans': 'actionPlans', 'survey-campaigns': 'surveyCampaigns',
@@ -447,9 +501,12 @@ dataApi.post('/import/:entity', async (req, res) => {
     res.status(413).json({ error: `Máximo ${MAX_BULK_ROWS} registros por carga.` });
     return;
   }
+  const businessLines = entity === 'processes' || entity === 'flaws'
+    ? (await getPool()!.query('SELECT name FROM business_lines')).rows.map(r => r.name as string)
+    : undefined;
   const ids = new Set<string>();
   for (const [i, r] of records.entries()) {
-    const problem = validateBulkRecord(spec.entity, r);
+    const problem = validateBulkRecord(spec.entity, r, businessLines);
     if (problem) {
       res.status(400).json({ error: `Registro ${i + 1}: ${problem}` });
       return;
@@ -846,7 +903,7 @@ dataApi.delete('/data/:entity/:id', async (req, res) => {
         return;
       }
     }
-    if (entity === 'areas' || entity === 'processes') {
+    if (entity === 'areas' || entity === 'processes' || entity === 'business-lines') {
       const n = await countReferences(entity, id);
       if (n > 0) {
         res.status(409).json({ error: `No se puede eliminar: hay ${n} registro(s) que lo usan. Puedes desactivarlo.` });
@@ -951,6 +1008,34 @@ dataApi.post('/admin/users/:id/google-unlink', async (req, res) => {
     res.json({ ok: true, ledger });
   } catch (err) {
     res.status(422).json({ error: friendlyDbError(err) });
+  }
+});
+
+/** Estado de contraseña de cada persona (temporal pendiente, bloqueada), sin el hash. */
+dataApi.get('/admin/passwords', async (req, res) => {
+  if (!authorize(res, ['canManageRoles'], 'los usuarios')) return;
+  try {
+    res.json({ enabled: passwordEnabled(), users: await passwordStatus() });
+  } catch (err) {
+    serverError(res, err, req);
+  }
+});
+
+/** Asigna o restablece una contraseña temporal: se devuelve una sola vez para entregarla a la persona. */
+dataApi.post('/admin/users/:id/password', async (req, res) => {
+  if (!authorize(res, ['canManageRoles'], 'los usuarios')) return;
+  const admin = currentUser(res)!;
+  try {
+    const r = await getPool()!.query('SELECT id, name, email, active FROM user_profiles WHERE id = $1', [req.params['id']]);
+    const u = r.rows[0];
+    if (!u) { res.status(404).json({ error: 'Usuario no encontrado.' }); return; }
+    if (!u.active) { res.status(400).json({ error: 'La persona está inactiva: actívela antes de asignarle una contraseña.' }); return; }
+    if (u.id === admin.id) { res.status(400).json({ error: 'Para tu propia cuenta usa "Cambiar contraseña".' }); return; }
+    const t = await setTemporaryPassword(u, { name: admin.name, role: admin.role, email: admin.email }, clientIp(req));
+    res.set('Cache-Control', 'no-store');
+    res.json({ password: t.password, expiresAt: t.expiresAt, email: u.email, name: u.name });
+  } catch (err) {
+    serverError(res, err, req);
   }
 });
 

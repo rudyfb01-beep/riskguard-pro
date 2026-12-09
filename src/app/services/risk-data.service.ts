@@ -30,6 +30,7 @@ import { computeBlockHash } from '../utils/crypto-ledger';
 import { ImportRow } from '../utils/risk-import';
 import { DEFAULT_ORGANIZATIONAL_ROLES, DEFAULT_REGULATORY_MILESTONES, formatMinutes } from '../data/base-seed';
 import { lossReferenceDay, toUf, ufForLoss, ufStampFor } from '../utils/uf';
+import { nextCode } from '../utils/next-code';
 
 export { DEFAULT_ORGANIZATIONAL_ROLES, DEFAULT_REGULATORY_MILESTONES, formatMinutes };
 
@@ -1400,7 +1401,7 @@ export class RiskDataService {
   // Add a new risk (bounded to 4×4 scale)
   async addRisk(riskData: Partial<Risk>): Promise<Risk> {
     this.ensure(['canEditRisks', 'canConvertFlaws'], 'crear riesgos');
-    const code = `RGO-${100 + this.risks().length + 1}`;
+    const code = nextCode('RGO-', this.risks().map(r => r.code), 100);
     const inherentL = Math.max(1, Math.min(4, riskData.inherentLikelihood || 2));
     const inherentI = Math.max(1, Math.min(4, riskData.inherentImpact || 2));
     const inherentScore = inherentL * inherentI;
@@ -1607,7 +1608,7 @@ export class RiskDataService {
   // Add a new control with test evidence
   async addControl(controlData: Partial<Control>): Promise<Control> {
     this.ensure(['canEditRisks', 'canEvaluateControls'], 'crear controles');
-    const code = `CTR-${200 + this.controls().length + 1}`;
+    const code = nextCode('CTR-', this.controls().map(c => c.code), 200);
     const design = controlData.designEffectiveness ?? 85;
     const operating = controlData.operatingEffectiveness ?? 80;
     const totalEffectiveness = Math.round((design * 0.4) + (operating * 0.6));
@@ -1732,6 +1733,28 @@ export class RiskDataService {
       control.code,
       `Prueba y evaluación de control "${control.name}": Diseño ${design}%, Operación ${operating}%, Total ${totalEffectiveness}%. Muestra: ${newTestRecord.sampleSize}.${filesDesc} ${impactedRisks.length} riesgos recalculados automáticamente.`
     );
+  }
+
+  /** Guarda los datos del control (nombre, descripción, proceso, responsable, tipo…) sin registrar una prueba. */
+  async updateControl(id: string, updates: Partial<Pick<Control, 'name' | 'description' | 'process' | 'owner' | 'type' | 'automation' | 'frequency'>>): Promise<boolean> {
+    this.ensure(['canEditRisks', 'canEvaluateControls'], 'modificar controles');
+    const control = this.controls().find(c => c.id === id);
+    if (!control) return false;
+    const labels: Record<string, string> = {
+      name: 'nombre', description: 'descripción', process: 'proceso', owner: 'responsable', type: 'tipo', automation: 'automatización', frequency: 'frecuencia',
+    };
+    const changed = (Object.keys(updates) as (keyof typeof updates)[])
+      .filter(k => updates[k] !== undefined && (updates[k] ?? '') !== (control[k] ?? ''));
+    if (!changed.length) return false;
+    const patch = Object.fromEntries(changed.map(k => [k, updates[k]]));
+    this.controls.update(list => list.map(c => c.id === id ? { ...c, ...patch } : c));
+    await this.appendAuditLog(
+      'MODIFICACIÓN_CONTROL',
+      'Control',
+      control.code,
+      `Modificación de datos del control ${control.code}: ${changed.map(k => labels[k]).join(', ')}.`
+    );
+    return true;
   }
 
   // Delete an attachment from a control
@@ -2128,7 +2151,7 @@ export class RiskDataService {
   // Trigger an anomaly alert (for testing or automation)
   async triggerAlert(alertData: Partial<AnomalyAlert>): Promise<AnomalyAlert> {
     this.ensure(['canConfigureKRIs', 'canAcknowledgeAlerts', 'canReportFlaws'], 'generar alertas');
-    const code = `ALT-${400 + this.alerts().length + 1}`;
+    const code = nextCode('ALT-', this.alerts().map(a => a.code), 400);
     const newAlert: AnomalyAlert = {
       id: `alt-${Date.now()}`,
       code,

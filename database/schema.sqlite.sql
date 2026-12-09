@@ -463,6 +463,18 @@ CREATE TABLE IF NOT EXISTS auth_login_codes (
     FOREIGN KEY (user_id) REFERENCES user_profiles(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS auth_totp (
+    user_id TEXT NOT NULL,
+    secret_enc TEXT NOT NULL,
+    last_step INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    FOREIGN KEY (user_id) REFERENCES user_profiles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id)
+);
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash TEXT NOT NULL,
     user_id TEXT NOT NULL,
@@ -555,6 +567,16 @@ CREATE TABLE IF NOT EXISTS org_areas (
     id TEXT NOT NULL,
     name TEXT NOT NULL,
     manager TEXT,
+    description TEXT,
+    active BOOLEAN NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (id)
+);
+
+CREATE TABLE IF NOT EXISTS business_lines (
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
     description TEXT,
     active BOOLEAN NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -884,6 +906,19 @@ CREATE TABLE IF NOT EXISTS crisis_events (
     PRIMARY KEY (id)
 );
 
+CREATE TABLE IF NOT EXISTS auth_passwords (
+    user_id TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    must_change BOOLEAN NOT NULL DEFAULT 0,
+    temp_expires_at TIMESTAMPTZ,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_by TEXT,
+    FOREIGN KEY (user_id) REFERENCES user_profiles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id)
+);
+
 -- Índices
 CREATE INDEX IF NOT EXISTS idx_org_roles_department ON organizational_roles (department);
 CREATE INDEX IF NOT EXISTS idx_user_profiles_email ON user_profiles (email);
@@ -931,6 +966,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions (user_id);
 CREATE INDEX IF NOT EXISTS idx_vulnerabilities_asset ON vulnerabilities (asset_id);
 CREATE INDEX IF NOT EXISTS idx_vulnerabilities_status ON vulnerabilities (status, due_date);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_org_areas_name ON org_areas (lower((name)));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_business_lines_name ON business_lines (lower((name)));
 CREATE UNIQUE INDEX IF NOT EXISTS ux_business_processes_name ON business_processes (lower((name)));
 CREATE INDEX IF NOT EXISTS idx_business_processes_area ON business_processes (area_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_compliance_norms_code ON compliance_norms (lower((code)));

@@ -39,6 +39,10 @@
     <app-login-screen [overlay]="true" [presetEmail]="persistence.sessionUser()?.email ?? ''" (loggedIn)="persistence.onLoggedIn($event)" />
   }
 
+  @if (persistence.changePasswordOpen() && persistence.mode() !== 'login') {
+    <app-change-password-dialog (closed)="persistence.changePasswordOpen.set(false)" />
+  }
+
   <!-- Crisis real en curso: visible en toda la aplicación -->
   @if (crisis.realOpen().length && activeTab() !== 'gestion-crisis') {
     <div class="fixed top-3 left-1/2 -translate-x-1/2 z-[55] no-print max-w-[calc(100vw-2rem)]" role="alert">
@@ -1224,8 +1228,8 @@
                   (click)="openEditControl(ctrl)"
                   class="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition-colors flex items-center gap-1"
                 >
-                  <mat-icon class="text-xs">{{ can('canEvaluateControls', 'canEditRisks') ? 'tune' : 'visibility' }}</mat-icon>
-                  <span>{{ can('canEvaluateControls', 'canEditRisks') ? 'Probar y Adjuntar' : 'Ver detalle' }}</span>
+                  <mat-icon class="text-xs">{{ can('canEvaluateControls', 'canEditRisks') ? 'edit' : 'visibility' }}</mat-icon>
+                  <span>{{ can('canEvaluateControls', 'canEditRisks') ? 'Editar, probar y adjuntar' : 'Ver detalle' }}</span>
                 </button>
               </div>
 
