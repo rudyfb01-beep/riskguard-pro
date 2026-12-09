@@ -1735,6 +1735,28 @@ export class RiskDataService {
     );
   }
 
+  /** Guarda los datos del control (nombre, descripción, proceso, responsable, tipo…) sin registrar una prueba. */
+  async updateControl(id: string, updates: Partial<Pick<Control, 'name' | 'description' | 'process' | 'owner' | 'type' | 'automation' | 'frequency'>>): Promise<boolean> {
+    this.ensure(['canEditRisks', 'canEvaluateControls'], 'modificar controles');
+    const control = this.controls().find(c => c.id === id);
+    if (!control) return false;
+    const labels: Record<string, string> = {
+      name: 'nombre', description: 'descripción', process: 'proceso', owner: 'responsable', type: 'tipo', automation: 'automatización', frequency: 'frecuencia',
+    };
+    const changed = (Object.keys(updates) as (keyof typeof updates)[])
+      .filter(k => updates[k] !== undefined && (updates[k] ?? '') !== (control[k] ?? ''));
+    if (!changed.length) return false;
+    const patch = Object.fromEntries(changed.map(k => [k, updates[k]]));
+    this.controls.update(list => list.map(c => c.id === id ? { ...c, ...patch } : c));
+    await this.appendAuditLog(
+      'MODIFICACIÓN_CONTROL',
+      'Control',
+      control.code,
+      `Modificación de datos del control ${control.code}: ${changed.map(k => labels[k]).join(', ')}.`
+    );
+    return true;
+  }
+
   // Delete an attachment from a control
   async deleteControlAttachment(controlId: string, attachmentId: string) {
     this.ensure(['canEvaluateControls'], 'eliminar evidencias de controles');

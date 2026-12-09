@@ -1228,8 +1228,8 @@
                   (click)="openEditControl(ctrl)"
                   class="px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-lg text-xs transition-colors flex items-center gap-1"
                 >
-                  <mat-icon class="text-xs">{{ can('canEvaluateControls', 'canEditRisks') ? 'tune' : 'visibility' }}</mat-icon>
-                  <span>{{ can('canEvaluateControls', 'canEditRisks') ? 'Probar y Adjuntar' : 'Ver detalle' }}</span>
+                  <mat-icon class="text-xs">{{ can('canEvaluateControls', 'canEditRisks') ? 'edit' : 'visibility' }}</mat-icon>
+                  <span>{{ can('canEvaluateControls', 'canEditRisks') ? 'Editar, probar y adjuntar' : 'Ver detalle' }}</span>
                 </button>
               </div>
 
