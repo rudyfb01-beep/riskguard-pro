@@ -325,6 +325,7 @@ export interface AuditLogEntry {
     | 'CREACIÓN_RIESGO'
     | 'MODIFICACIÓN_RIESGO'
     | 'EVALUACIÓN_CONTROL'
+    | 'MODIFICACIÓN_CONTROL'
     | 'APLICACIÓN_CONTROL'
     | 'REPORTE_INCIDENCIA'
     | 'REPORTE_FALENCIA'
